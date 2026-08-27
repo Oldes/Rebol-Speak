@@ -1,6 +1,6 @@
-;-    .-.                                                                       
-;-   /'v'\   SISKIN-Builder project file                                        
-;-  (/uOu\)  https://github.com/Siskin-framework/Builder/                       
+;-    .-.
+;-   /'v'\   SISKIN-Builder project file
+;-  (/uOu\)  https://github.com/Siskin-framework/Builder/
 ;-===="="=======================================================================
 
 version: 0.0.1
@@ -62,13 +62,23 @@ target-armv7: [
 	flag: "-march=armv7"
 ]
 ;-----------------------------------------------------------------
-;- generate main extension header --------------------------------
-do %src/speak-rebol-extension.r3 
+;- extension sources are built out of the Rebol tree -------------
+;; Selects the amalgamated `rebol-extension.h` in the generated header.
+define: REB_EXT
+
+;- generate the extension header and command table ----------------
+;; Produces %src/gen-speak.h and %src/gen-speak.c from the declarative
+;; specification. The args must be a block - the generator reads the spec
+;; path as `first system/script/args`.
+do %make-extension.r3 [%src/speak.reb]
+
+;- keep the README's reference sections in sync with the same spec -
+do %make-readme.r3 [%src/speak.reb]
 
 files: [
+	%src/speak.c
 	%src/speak-commands.c
-	%src/speak-commands-table.c
-	%src/speak-rebol-extension.c
+	%src/gen-speak.c
 	#if Windows? [
 		%src/speak-win.cpp
 	]

@@ -1,4 +1,3 @@
-
 //   ____  __   __        ______        __
 //  / __ \/ /__/ /__ ___ /_  __/__ ____/ /
 // / /_/ / / _  / -_|_-<_ / / / -_) __/ _ \
@@ -7,24 +6,29 @@
 //
 // Project: Rebol/Speak extension
 // SPDX-License-Identifier: MIT
-// =========================================
-
+// ===========================================================================
+// macOS speech backend (NSSpeechSynthesizer).
+//
 
 #include <objc/objc.h>
 #include <objc/message.h>
 #include <Foundation/Foundation.h>
 #include <AppKit/AppKit.h>
 
-#include "speak-rebol-extension.h"
+// System headers above define their own BYTE_SIZE; Rebol's must win here.
+#undef BYTE_SIZE
+#include "gen-speak.h"
+#include "speak.h"
 
 // Forward declaration of callback function
 @interface SpeechSynthDelegate : NSObject <NSSpeechSynthesizerDelegate>
-@property (nonatomic) BOOL *isSpeakingPtr;
+// `int`, not `BOOL` - see the note on voice_t in speak.reb
+@property (nonatomic) int *isSpeakingPtr;
 @end
 
 @implementation SpeechSynthDelegate
 - (void)speechSynthesizer:(NSSpeechSynthesizer *)sender didFinishSpeaking:(BOOL)finishedSpeaking {
-    *(self.isSpeakingPtr) = NO;
+    *(self.isSpeakingPtr) = 0;
 }
 @end
 
@@ -43,8 +47,9 @@ void list_voices(void) {
         }
     }
 }
+
 int speak(voice_t* voice, int no_wait) {
-	const char *text = voice->text;
+	const char *text = (const char*)voice->text;
 	NSSpeechSynthesizer *synthesizer = (NSSpeechSynthesizer*)voice->synth;
 
 	@autoreleasepool {
@@ -70,7 +75,7 @@ int speak(voice_t* voice, int no_wait) {
             delegate.isSpeakingPtr = &(voice->isSpeaking);
             synthesizer.delegate = delegate;
 
-            voice->isSpeaking = YES;
+            voice->isSpeaking = 1;
             [synthesizer startSpeakingString:nsText];
 
             // Run loop to block until speaking is done
@@ -78,6 +83,7 @@ int speak(voice_t* voice, int no_wait) {
                 [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
             }
 
+            synthesizer.delegate = nil;
             [delegate release];
 		}
 	}

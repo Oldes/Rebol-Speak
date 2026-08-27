@@ -6,18 +6,23 @@
 //
 // Project: Rebol/Speak extension
 // SPDX-License-Identifier: MIT
-// =========================================
+// ===========================================================================
+// Windows speech backend (SAPI).
+//
 
 #define _WIN32_WINNT 0x0602 // Set to Windows 8 or later
 #define NTDDI_VERSION 0x06020000 // Set to Windows 8 or later
 #pragma warning(disable : 4996)
 
-
 #include <iostream>
 #include <locale>
 #include <sapi.h>
 #include <sphelper.h> // Include this for CLSID_SpVoice and other helpers
-#include "speak-rebol-extension.h"
+
+// System headers above may define their own BYTE_SIZE; Rebol's must win here.
+#undef BYTE_SIZE
+#include "gen-speak.h"
+#include "speak.h"
 
 extern "C" {
 
@@ -43,7 +48,9 @@ extern "C" {
 					LPWSTR pwszName = NULL;
 					hr = SpGetDescription(pToken, &pwszName);
 					if (SUCCEEDED(hr)) {
-						std::wcout << i << L": " << pwszName << std::endl;
+						// 1-based, so that the printed number can be used
+						// directly as `say/as text <number>`
+						std::wcout << (i + 1) << L": " << pwszName << std::endl;
 						::CoTaskMemFree(pwszName);
 					}
 					pToken->Release();
@@ -52,6 +59,7 @@ extern "C" {
 		}
 		pEnum->Release();
 	}
+
 	int speak(voice_t* voice, int no_wait) {
 		HRESULT hr;
 		ISpVoice *pVoice = NULL;
@@ -68,11 +76,14 @@ extern "C" {
 			IEnumSpObjectTokens *pEnum = NULL;
 			ULONG ulCount = 0;
 			hr = SpEnumTokens(SPCAT_VOICES, NULL, NULL, &pEnum);
-			ISpObjectToken *pSelectedVoice = NULL;
-			hr = pEnum->Item(voice->number-1, &pSelectedVoice);
 			if (SUCCEEDED(hr)) {
-				pVoice->SetVoice(pSelectedVoice);
-				pSelectedVoice->Release();
+				ISpObjectToken *pSelectedVoice = NULL;
+				hr = pEnum->Item(voice->number-1, &pSelectedVoice);
+				if (SUCCEEDED(hr)) {
+					pVoice->SetVoice(pSelectedVoice);
+					pSelectedVoice->Release();
+				}
+				pEnum->Release();
 			}
 		}
 		DWORD flags = SPF_PURGEBEFORESPEAK | SPF_IS_XML | SPF_PERSIST_XML;
@@ -91,6 +102,9 @@ extern "C" {
 	void release_voice(voice_t* voice) {
 		if (voice == NULL) return;
 		ISpVoice *pVoice = (ISpVoice*)voice->synth;
-		if (pVoice) pVoice->Release();
+		if (pVoice) {
+			pVoice->Release();
+			voice->synth = NULL;
+		}
 	}
 }
