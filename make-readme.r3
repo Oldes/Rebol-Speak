@@ -1,7 +1,7 @@
 REBOL [
 	Title:   "Rebol extension README generator"
 	Name:    make-readme
-	Version: 0.1.0
+	Version: 0.2.0
 	Author:  @Oldes
 	License: MIT
 	Purpose: {
@@ -13,8 +13,8 @@ REBOL [
 		written and left untouched.
 
 		Usage:
-			r3 -s tools/make-readme.r3 src/miniaudio.reb
-			r3 -s tools/make-readme.r3 src/miniaudio.reb README.md
+			r3 make-readme.r3 src/miniaudio.reb
+			r3 make-readme.r3 src/miniaudio.reb README.md
 	}
 ]
 
@@ -31,17 +31,18 @@ raw-block: function [
 	"Returns the source text of a top level `name: [...]` field, comments included"
 	source [string!]
 	name   [string!]
-	/local start depth pos char
 ][
-	unless start: find/tail source ajoin [lf name] [return none]
-	unless start: find start #"[" [return none]
+	unless all [
+		start: find/tail source ajoin [lf name]
+		start: find start #"["
+	][	return none ]
 	pos: next start
 	depth: 1
 	while [all [depth > 0  not tail? pos]][
 		switch pos/1 [
-			#"[" [depth: depth + 1]
-			#"]" [depth: depth - 1]
-			#";" [pos: any [find pos lf  tail pos]]
+			#"["  [++ depth]
+			#"]"  [-- depth]
+			#";"  [pos: any [find pos lf  tail pos]]
 			#"^"" [pos: any [find next pos #"^""  tail pos]]
 		]
 		pos: next pos
@@ -132,8 +133,7 @@ handles-doc: function [
 build-readme: function [
 	"Rewrites the generated part of a README from an extension specification"
 	file   [file!] "Extension specification"
-	/into
-	 readme [file!] "README to update (default: %README.md next to the spec's parent)"
+	readme [file! none!] "README to update (default: %README.md next to the spec's parent)"
 ][
 	source: read/string file
 	src:    load/header file
@@ -142,9 +142,10 @@ build-readme: function [
 
 	unless readme [readme: rejoin [first split-path file %../README.md]]
 
+	start-hdr: "^/## Extension commands:^/"
+
 	doc: ajoin [
-		"## Extension commands:"
-		LF
+		start-hdr
 		commands-doc any [field spec 'commands []]
 		LF LF
 		LF "## Used handles and its getters / setters"
@@ -165,11 +166,7 @@ build-readme: function [
 	append doc LF
 
 	text: read/string readme
-	either found: find text "## Extension commands:" [
-		clear found
-	][
-		append text LF
-	]
+	if found: find text start-hdr [ clear found ]
 	append text doc
 	write readme text
 
@@ -177,13 +174,7 @@ build-readme: function [
 	readme
 ]
 
-if all [
-	src: attempt [first system/script/args]
-	src: attempt [to-real-file src]
-][
-	either dst: attempt [second system/script/args] [
-		build-readme/into src to-real-file dst
-	][
-		build-readme src
-	]
+if  src: attempt [to-real-file first  system/script/args] [
+	dst: attempt [to-real-file second system/script/args]
+	build-readme src dst
 ]
