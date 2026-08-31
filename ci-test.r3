@@ -133,10 +133,10 @@ summary: does [
 ;; goes down exactly the same code path as a literal `voice/number` would.
 get-field: func [hndl [handle!] name [word!]][ hndl/(name) ]
 
-;; Every command the extension declares, in the order of the generated
-;; dispatch table. `_init` is injected by the generator and hidden, so it is
-;; not part of this list.
-all-commands: [list-voices say]
+;; The commands which are still commands once the module body has run. `say`
+;; is one too, but the mezzanine rebinds the word to a wrapper and keeps the
+;; command as `say-command` - see the Module surface group below.
+all-commands: [voices make-voice stop]
 
 ;;=============================================================================
 group "Module surface"
@@ -154,12 +154,21 @@ foreach name all-commands [
 --test-- "_init is hidden"      [none? in speak '_init]
 --test-- "init-words is gone"   [none? in speak 'init-words]
 
---test-- "say is exported into the user context"   [command? :say]
+;; `say` is wrapped in the mezzanine so that it can fall back to the module's
+;; default voice; the raw command stays reachable under another name.
+--test-- "say is a mezzanine wrapper" [function? get in speak 'say]
+--test-- "the raw say command is kept" [command? get in speak 'say-command]
+
+;; `list-voices` used to be a command; the printing now lives in the module's
+;; mezzanine and `voices` is what returns the data.
+--test-- "list-voices is a mezzanine function" [function? get in speak 'list-voices]
+
+--test-- "say is exported into the user context"   [function? :say]
 --test-- "say is also reachable through the module" [same? :say :speak/say]
 
 --test-- "every command documents itself" [
 	missing: copy []
-	foreach name all-commands [
+	foreach name compose [(all-commands) say say-command list-voices] [
 		spec: spec-of get in speak name
 		unless all [string? first spec  not empty? first spec][append missing name]
 	]
@@ -167,8 +176,8 @@ foreach name all-commands [
 ]
 
 --test-- "say takes a string, /as and /no-wait" [
-	spec: spec-of :say
-	all [
+	probe spec: spec-of :say
+	did all [
 		find spec 'text
 		find spec /as
 		find spec /no-wait
@@ -176,61 +185,161 @@ foreach name all-commands [
 ]
 
 ;;=============================================================================
-group "list-voices"
+group "System voices"
 ;;=============================================================================
 
-;; Only that it runs - the list itself depends on the machine.
---test-- "list-voices returns unset" [unset? speak/list-voices]
+--test-- "voices returns a block" [block? voice-list: speak/voices]
+
+either block? :voice-list [
+	--test-- "every voice name is a string" [
+		bad: copy []
+		foreach name voice-list [unless string? name [append bad mold name]]
+		any [empty? bad  reform ["not a string:" mold bad]]
+	]
+	--test-- "no voice name is empty" [
+		not find voice-list ""
+	]
+	print ["Voices reported by the system:" length? voice-list]
+][
+	--skip-- "voice names (voices returned no block)"
+]
+
+--test-- "list-voices prints the list" [unset? speak/list-voices]
 
 ;;=============================================================================
 group "Voice handle"
 ;;=============================================================================
 
-;; An empty text makes no sound, but still creates and returns the handle,
-;; which is what the accessors below need. A machine without a working speech
-;; API is a skip, not a failure.
-voice: attempt [say/no-wait ""]
+;; `make-voice` allocates the handle without touching the speech API, so
+;; every accessor below can be checked even where nothing can be spoken.
+voice: speak/make-voice
 
-either handle? :voice [
+--test-- "make-voice returns a handle" [handle? voice]
 
-	--test-- "say returns a handle" [handle? voice]
-
-	;; The `number` accessor was added with the conversion to the new ABI -
-	;; its absence means an older library was imported from somewhere else.
-	--test-- "the imported module is the freshly built one" [
-		either integer? attempt [voice/number] [true][
-			"stale extension loaded - voice-handle has no /number accessor"
-		]
+;; These accessors were added with the conversion to the new ABI - their
+;; absence means an older library was imported from somewhere else.
+--test-- "the imported module is the freshly built one" [
+	either integer? attempt [voice/rate] [true][
+		"stale extension loaded - voice-handle has no /rate accessor"
 	]
+]
 
-	--test-- "a fresh voice uses the default system voice" [0 = voice/number]
-	--test-- "voice/number round trip" [
-		voice/number: 2
-		also voice/number = 2 (voice/number: 0)
-	]
-	--test-- "voice/number is read through the same path as a literal one" [
-		0 = get-field voice 'number
-	]
+;- number -------------------------------------------------------------------
+--test-- "a fresh voice uses the default system voice" [0 = voice/number]
+--test-- "voice/number round trip" [
+	voice/number: 2
+	also voice/number = 2 (voice/number: 0)
+]
+--test-- "voice/number is read through the same path as a literal one" [
+	0 = get-field voice 'number
+]
+--test-- "make-voice/as selects a system voice" [
+	other: speak/make-voice/as 1
+	1 = other/number
+]
 
-	--test-- "the handle molds through the extension's callback" [
-		did find mold voice "0#"
-	]
+;- rate ---------------------------------------------------------------------
+--test-- "a fresh voice is at the default rate" [0 = voice/rate]
+--test-- "voice/rate round trip" [
+	voice/rate: -3
+	also voice/rate = -3 (voice/rate: 0)
+]
+--test-- "voice/rate is clipped to the -10 to 10 range" [
+	voice/rate: 100
+	also voice/rate = 10 (voice/rate: 0)
+]
 
-	--test-- "/as reuses the handle instead of making a new one" [
-		other: say/as/no-wait "" :voice
-		all [handle? other  (mold other) = (mold voice)]
+;- volume -------------------------------------------------------------------
+--test-- "a fresh voice is at full volume" [voice/volume = 100%]
+--test-- "voice/volume accepts a percent" [
+	voice/volume: 50%
+	also voice/volume = 50% (voice/volume: 100%)
+]
+--test-- "voice/volume takes a decimal as 0.0 - 1.0" [
+	voice/volume: 0.25
+	also voice/volume = 25% (voice/volume: 100%)
+]
+--test-- "voice/volume takes an integer as 0 - 100" [
+	voice/volume: 25
+	also voice/volume = 25% (voice/volume: 100%)
+]
+--test-- "voice/volume is clipped to the 0 - 100% range" [
+	voice/volume: 300%
+	also voice/volume = 100% (voice/volume: 100%)
+]
+
+;- the read-only fields ------------------------------------------------------
+--test-- "voice/speaking? is a logic" [logic? voice/speaking?]
+--test-- "a voice which was not used yet is not speaking" [false = voice/speaking?]
+--test-- "voice/name reports the voice which is used" [
+	any [none? voice/name  string? voice/name]
+]
+
+--test-- "the handle molds through the extension's callback" [
+	did find mold voice "0#"
+]
+
+;- refusals ------------------------------------------------------------------
+--rejects-- "voice-handle/nonsense"        [voice/nonsense]
+--rejects-- "voice-handle/nonsense write"  [voice/nonsense: 1]
+--rejects-- "voice-handle/number write of a wrong type" [voice/number: "2"]
+--rejects-- "voice-handle/rate write of a wrong type"   [voice/rate: "fast"]
+--rejects-- "voice-handle/volume write of a wrong type" [voice/volume: "loud"]
+--rejects-- "voice-handle/name write"      [voice/name: "Alex"]
+--rejects-- "voice-handle/speaking? write" [voice/speaking?: true]
+
+;;=============================================================================
+group "Default voice"
+;;=============================================================================
+
+--test-- "the module has a default voice" [handle? speak/voice]
+--test-- "the default voice is not the one make-voice just made" [
+	(mold speak/voice) <> (mold voice)
+]
+--test-- "the default voice is configurable before anything is spoken" [
+	speak/voice/rate: 4
+	also 4 = speak/voice/rate (speak/voice/rate: 0)
+]
+
+;; Everything below needs a working speech synthesizer. An empty text makes no
+;; sound, but does create one - a machine without a speech API answers with an
+;; error, and is a skip rather than a failure.
+either handle? spoken: attempt [say/no-wait ""] [
+
+	--test-- "say uses the default voice when no other is given" [
+		(mold spoken) = (mold speak/voice)
 	]
-	--test-- "/as with an integer selects a system voice" [
+	--test-- "the default voice keeps its settings across calls" [
+		speak/voice/rate: 4
+		say/no-wait ""
+		also 4 = speak/voice/rate (speak/voice/rate: 0)
+	]
+	--test-- "/as with a handle leaves the default voice alone" [
+		other: say/as/no-wait "" voice
+		all [(mold other) = (mold voice)  (mold speak/voice) <> (mold voice)]
+	]
+	--test-- "/as with an integer leaves the default voice alone" [
 		other: say/as/no-wait "" 1
-		all [handle? other  1 = other/number]
+		all [handle? other  (mold other) <> (mold speak/voice)]
+	]
+	--test-- "say-command never touches the default voice" [
+		other: speak/say-command/no-wait ""
+		all [handle? other  (mold other) <> (mold speak/voice)]
 	]
 
-	--rejects-- "voice-handle/nonsense"       [voice/nonsense]
-	--rejects-- "voice-handle/nonsense write" [voice/nonsense: 1]
-	--rejects-- "voice-handle/number write of a wrong type" [voice/number: "2"]
+	;- stop ------------------------------------------------------------------
+	--test-- "stop accepts a voice handle" [unset? speak/stop speak/voice]
+	--test-- "the voice is not speaking after stop" [false = speak/voice/speaking?]
+
+	;; Nothing may use the old default handle past this point.
+	--test-- "a released default voice is replaced on the next say" [
+		release speak/voice
+		say/no-wait ""
+		all [handle? speak/voice  integer? speak/voice/rate]
+	]
 
 ][
-	--skip-- "voice handle accessors (no speech synthesizer available)"
+	--skip-- "speaking through the default voice (no synthesizer available)"
 ]
 
 ;;=============================================================================
@@ -240,6 +349,12 @@ group "Refusals"
 --rejects-- "say with an integer"        [say 42]
 --rejects-- "say with none"              [say none]
 --rejects-- "say/as with a string voice" [say/as/no-wait "" "2"]
+--rejects-- "stop with a non-handle"     [speak/stop 1]
+--rejects-- "stop with a released handle" [
+	dead: speak/make-voice
+	release dead
+	speak/stop dead
+]
 --rejects-- "a command which does not exist" [speak/no-such-command]
 
 summary

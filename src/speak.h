@@ -22,14 +22,38 @@
 // Implemented once per system: speak-win.cpp (SAPI) and speak-mac.m
 // (NSSpeechSynthesizer). Declared with C linkage, because speak-win.cpp is
 // compiled as C++.
+//
+// Rate and volume live in voice_t and are applied by `speak` before each
+// utterance, so that they can also be set on a voice which has not spoken
+// yet. The apply functions are no-ops while there is no synthesizer.
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-void list_voices(void);
-int  speak(voice_t *voice, int no_wait);
-void release_voice(voice_t *voice);
+// Number of system voices, or 0 when there is no speech API at all.
+int   voice_count(void);
+
+// Name of the given 1-based system voice, and of the one a handle uses.
+// Both return a malloc'ed UTF-8 string which the caller frees, or NULL.
+char *voice_name(int number);
+char *voice_current_name(voice_t *voice);
+
+// Speaks voice->text. Returns 0 on success, non-zero when no synthesizer
+// could be created. Blocks until the speech is over unless no_wait is set.
+int   speak(voice_t *voice, int no_wait);
+
+void  stop_voice(voice_t *voice);
+void  release_voice(voice_t *voice);
+
+int   voice_is_speaking(voice_t *voice);
+void  voice_apply_rate(voice_t *voice);
+void  voice_apply_volume(voice_t *voice);
+
+// Selects a system voice. Which is not just an assignment everywhere: on
+// macOS the voice is fixed when the synthesizer is created, so the backend
+// drops it and lets the next `speak` build a new one.
+void  voice_set_number(voice_t *voice, int number);
 
 #ifdef __cplusplus
 }

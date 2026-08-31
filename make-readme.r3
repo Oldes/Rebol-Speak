@@ -33,7 +33,7 @@ raw-block: function [
 	name   [string!]
 ][
 	unless all [
-		start: find/tail source ajoin [lf name]
+		start: find/tail source ajoin [LF name]
 		start: find start #"["
 	][	return none ]
 	pos: next start
@@ -42,7 +42,7 @@ raw-block: function [
 		switch pos/1 [
 			#"["  [++ depth]
 			#"]"  [-- depth]
-			#";"  [pos: any [find pos lf  tail pos]]
+			#";"  [pos: any [find pos LF  tail pos]]
 			#"^"" [pos: any [find next pos #"^""  tail pos]]
 		]
 		pos: next pos
