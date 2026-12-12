@@ -162,9 +162,8 @@ list-voices: function [
 	"Prints a numbered list of the available system voices"
 ][
 	print "Available Voices:"
-	i: 1
-	foreach voice voices [
-		print [ajoin [++ i ":"] voice]
+	i: 1 foreach voice voices [
+		print ajoin [++ i ": " voice]
 	]
 	exit
 ]

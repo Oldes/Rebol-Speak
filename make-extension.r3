@@ -1,18 +1,41 @@
 REBOL [
 	Title:   "Universal Rebol extension code generator"
 	Name:    make-extension
-	Version: 0.5.0
+	Version: 0.9.0
 	Author:  @Oldes
 	Purpose: {
 		Generates the C header and command-table sources of a Rebol
-		extension from a declarative specification file.
+		extension from a declarative specification file, and refreshes the
+		reference sections of the extension's README from the very same
+		file, so the documentation cannot drift away from the commands and
+		handles which are actually built.
 
 		The specification is data only (never evaluated) - see
 		`src/extensions/<name>/<name>.reb`.
 
+		For the library build it also generates the entry points (RX_Init,
+		RX_Quit, RX_Abi and RX_Call) and the `RL` table pointer, so these
+		are never hand-written. An optional `c-quit:` field names an
+		`int name(void)` function, which RX_Quit calls.
+
 		Mezzanine code may be written inline in the spec's `mezzanine:`
 		field, or kept in separate Rebol files listed in `reb-include:`
 		and merged into the module at generation time.
+
+		Everything above the README's "## Extension commands:" heading is
+		hand written and left untouched. A README which does not exist is
+		reported and skipped, not created.
+
+		Usage:
+			r3 make-extension.r3 src/foo.reb                            ;== no doc
+			r3 make-extension.r3 src/foo.reb --readme                   ;== defaults to README.md
+			r3 make-extension.r3 src/foo.reb --readme foo.md            ;== custom file
+			r3 make-extension.r3 src/foo.reb --commands                 ;== defaults to Commands.md
+			r3 make-extension.r3 src/foo.reb --commands docs/Commands.md
+
+		NOTE: the README part used to live in a separate make-readme.r3
+		script; it is merged here so that the specification is loaded once
+		and a build cannot regenerate one without the other.
 	}
 ]
 
@@ -62,7 +85,28 @@ to-c-string: func [
 	out
 ]
 
-;-- main -----------------------------------------------------------------------
+raw-block: function [
+	"Returns the source text of a top level `name: [...]` field, comments included"
+	source [string!]
+	name   [string!]
+][
+	unless all [
+		start: find/tail source ajoin [LF name]
+		start: find start #"["
+	][	return none ]
+	pos: next start
+	depth: 1
+	while [all [depth > 0  not tail? pos]][
+		switch pos/1 [
+			#"["  [++ depth]
+			#"]"  [-- depth]
+			#";"  [pos: any [find pos LF  tail pos]]
+			#"^"" [pos: any [find next pos #"^""  tail pos]]
+		]
+		pos: next pos
+	]
+	trim/auto copy/part next start (index? pos) - (index? next start) - 1
+]
 
 handle-words: function [
 	"Collects path-accessor words from handle specifications"
@@ -88,16 +132,168 @@ handle-words: function [
 	out
 ]
 
+;-- command reference ----------------------------------------------------------
+
+commands-doc: function [
+	"Formats the `commands:` block as markdown"
+	commands [block!]
+][
+	out: copy ""
+	hdr: copy ""
+	arg: copy ""
+	cmd: desc: a: t: s: r: none
+
+	parse commands [
+		any [
+			set cmd set-word! into [
+				(
+					clear hdr clear arg r: none
+					append hdr ajoin [LF LF "#### `" to word! cmd "`"]
+				)
+				set desc opt string!
+				any [
+					set a word!
+					set t opt block!
+					set s opt string!
+					(
+						;; only the arguments before the first refinement
+						;; belong to the command's signature
+						unless r [append hdr ajoin [" `:" a "`"]]
+						append arg ajoin [LF "* `" a "`"]
+						if t [append arg ajoin [" `" mold t "`"]]
+						if s [append arg ajoin [" " s]]
+					)
+					|
+					set r refinement!
+					set s opt string!
+					(
+						append arg ajoin [LF "* `/" r "`"]
+						if s [append arg ajoin [" " s]]
+					)
+				]
+				(
+					append out hdr
+					append out LF
+					append out any [desc ""]
+					append out arg
+				)
+			]
+		]
+	]
+	out
+]
+
+;-- handle reference -----------------------------------------------------------
+
+handles-doc: function [
+	"Formats the `handles:` block as markdown"
+	handles [block!]
+][
+	out: copy ""
+	foreach [name spec] handles [
+		append out ajoin [
+			LF LF "#### __" uppercase form to word! name "__ - " spec/1 LF
+			LF "```rebol"
+			LF ";Refinement       Gets                Sets                          Description"
+		]
+		foreach [key gets sets desc] next spec [
+			append out ajoin [
+				LF
+				#"/" pad key 17
+				pad mold gets 20
+				pad mold sets 30
+				#"^"" desc #"^""
+			]
+		]
+		append out "^/```"
+	]
+	out
+]
+
+;-- README ---------------------------------------------------------------------
+
+build-doc: function [
+	"Returns the generated reference from an already loaded specification"
+	spec   [object!] "The specification, as constructed by build-extension"
+	source [string!] "Raw text of the specification file"
+][
+	doc: ajoin [
+		"^/## Extension commands:^/"
+		commands-doc any [field spec 'commands []]
+	]
+
+	;; Only extensions which declare handles get the accessor reference - an
+	;; empty section under that heading says nothing.
+	if all [handles: field spec 'handles  not empty? handles][
+		append doc ajoin [
+			LF LF
+			LF "## Used handles and its getters / setters"
+			handles-doc handles
+		]
+	]
+
+	;; The mezzanine is taken as raw text, not as data, so that the comments
+	;; explaining the values survive into the documentation.
+	if mezz: raw-block source "mezzanine:" [
+		append doc ajoin [
+			LF LF
+			LF "## Other extension values:"
+			LF "```rebol"
+			LF trim/tail mezz
+			LF "```"
+		]
+	]
+	append doc LF
+]
+
+build-readme: function [
+	"Rewrites the generated part of a README from an already loaded specification"
+	readme [file!]   "README to update"
+	spec   [object!] "The specification, as constructed by build-extension"
+	source [string!] "Raw text of the specification file"
+][
+	text: read/string readme
+	if found: find text "^/## Extension commands:^/" [ clear found ]
+	append text build-doc spec source
+	write readme text
+
+	print ["README updated:" mold readme]
+	readme
+]
+
+build-commands: function [
+	"Writes the generated reference into a standalone file, replacing it whole"
+	target [file!]   "File to write (created when missing)"
+	spec   [object!] "The specification, as constructed by build-extension"
+	source [string!] "Raw text of the specification file"
+][
+	write target ajoin [
+		"<!-- auto-generated by make-extension.r3, do not modify! -->^/"
+		build-doc spec source
+	]
+	print ["Commands written:" mold target]
+	target
+]
+
+;-- main -----------------------------------------------------------------------
+
 build-extension: function [
 	"Generates extension C sources from a specification file"
 	file [file!] "Extension specification"
 	/into
 	 dir  [file!] "Output directory (default: the spec's own directory)"
+	/readme       "Updates the generated part of a README"
+	 rme  [file! none!] "Target (default: %README.md above the spec)"
+	/commands-md  "Writes the reference into a standalone file"
+	 md   [file! none!] "Target (default: %Commands.md above the spec)"
 ][
+	;; the raw text is kept as well - the README generator reads the
+	;; `mezzanine:` block from it, comments and layout included
+	source: read/string file
 	src:  load/header file
 	hdr:  take src
 	spec: construct src
-	?? spec
+	;?? spec
 
 	unless dir [dir: first split-path file]
 
@@ -128,8 +324,23 @@ build-extension: function [
 	;; body is the same for every extension, and deriving the name here is
 	;; what lets the build collect it without a per-extension declaration.
 	os-init-name: ajoin ["OS_Init_Ext_" ext-cap1]
+
+	;; Optional cleanup, called from the generated RX_Quit of the library
+	;; build (an embedded extension is never quit). `c-quit:` names a
+	;; function `int name(void)`; RX_Quit returns its result.
+	quit-name: field spec 'c-quit
+	if all [quit-name  not any-word? quit-name][
+		cause-error 'user 'message reduce [
+			ajoin ["c-quit expects a function name, not: " mold quit-name]
+		]
+	]
+	quit-def:  either quit-name [ajoin ["int " to-c-name quit-name "(void);"]][""]
+	quit-body: either quit-name [ajoin ["return " to-c-name quit-name "();"]]["return 0;"]
 	init-block-name: ajoin [ext-id "_init_block"]
-	cmd-max:      ajoin ["CMD_" ext-caps "_MAX"]
+	;; Double underscore, so the terminator cannot collide with a command
+	;; named `max` (CMD_<EXT>_MAX); only `_max` or `-max` could reach it,
+	;; and the duplicate check below catches that.
+	cmd-max:      ajoin ["CMD_" ext-caps "__MAX"]
 	header-file:  ajoin [%gen- ext-name %.h]
 	table-file:   ajoin [%gen- ext-name %.c]
 
@@ -213,11 +424,14 @@ build-extension: function [
 	]
 
 	;; <Prefix>_Init() returns plain TRUE/FALSE - NOT an RXR_* code, since
-	;; RXR_FALSE is 3 and would read as true in C.
+	;; RXR_FALSE is 3 and would read as true in C. A failed init raises an
+	;; error: the mezzanine does not look at the result of `_init`, so a
+	;; FALSE would load a module whose commands cannot work.
 	init-fn: ajoin [
 		"^/int " fn-prefix "_init(RXIFRM *frm, void *ctx) {^/"
 		body
-		"^-return " ext-cap1 "_Init() ? RXR_TRUE : RXR_FALSE;^/}^/"
+		{^-if (!} ext-cap1 {_Init()) RETURN_ERROR("} ext-name { extension failed to initialize!");^/}
+		"^-return RXR_TRUE;^/}^/"
 	]
 
 	;-- commands ---------------------------------------------------------------
@@ -226,6 +440,15 @@ build-extension: function [
 	cmd-dispatch: copy ""
 
 	foreach [cmd cmd-spec] commands [
+		;; Every argument, refinement and refinement argument takes one of
+		;; the MAX_RXI_ARGS (15) slots of the command frame.
+		slots: 0
+		foreach v cmd-spec [if any-word? v [slots: slots + 1]]
+		if slots > 15 [
+			cause-error 'user 'message ajoin [
+				"Command `" cmd "` needs " slots " argument slots; at most 15 fit the frame"
+			]
+		]
 		append reb-code ajoin [lf cmd ": command "]
 		new-line/all cmd-spec false
 		append/only reb-code mold cmd-spec
@@ -320,6 +543,7 @@ $includes
 #endif
 
 $init-def
+$quit-def
 #ifndef REB_EXT
 RL_API void $os-init-name(void);
 #endif
@@ -366,6 +590,42 @@ int $call-name(int cmd, RXIFRM *frm, void *ctx) {
 {
 	RL = RL_Extend(b_cast($init-block-name), (RXICAL)&$call-name);
 }
+
+#else
+/***********************************************************************
+**
+**	Entry points of the library build, resolved by name.
+**
+***********************************************************************/
+
+// Storage of the host's function table. Embedded builds use the host's
+// own (host-lib.c), declared extern by reb-lib.h.
+RL_LIB *RL;
+
+RXIEXT const char *RX_Init(int opts, RL_LIB *lib) {
+	// The one reason to refuse: a host whose function table is shorter
+	// than the one this extension was built with. The required Rebol
+	// version is checked by `Needs:` of the module header, before any
+	// command runs, and the struct layout when the extension is compiled.
+	if (!RL_LIB_OK(opts)) return NULL;
+	RL = lib;
+	return $init-block-name;
+}
+
+RXIEXT int RX_Quit(int opts) {
+	(void)opts;
+	$quit-body
+}
+
+// Reports the RL_API ABI this was built against, so `load-extension`
+// can refuse an incompatible host. An absent symbol means ABI 0.
+RXIEXT int RX_Abi(void) {
+	return RL_ABI_VERSION;
+}
+
+RXIEXT int RX_Call(int cmd, RXIFRM *frm, void *ctx) {
+	return $call-name(cmd, frm, ctx);
+}
 #endif
 }
 
@@ -386,6 +646,8 @@ int $call-name(int cmd, RXIFRM *frm, void *ctx) {
 		word-globals:  (word-globals)
 		init-fn:       (init-fn)
 		init-def:      (init-def)
+		quit-def:      (quit-def)
+		quit-body:     (quit-body)
 		os-init-name:  (os-init-name)
 		init-block-name: (init-block-name)
 		ext-cap1:      (ext-cap1)
@@ -399,17 +661,53 @@ int $call-name(int cmd, RXIFRM *frm, void *ctx) {
 	write rejoin [dir header-file] reword header-template vars
 	write rejoin [dir table-file]  reword table-template  vars
 
-	;; TODO: README generation from `handles:` plus tagged comments read
-	;; from the raw spec text (deferred - see notes).
+	;-- documentation -----------------------------------------------------------
+	;; The same specification which produced the sources above also carries
+	;; the command and handle reference, so both can be refreshed in one go.
+	case [
+		commands-md [
+			unless md [
+				md: clean-path rejoin [first split-path clean-path file %../Commands.md]
+			]
+			rme: build-commands md spec source
+		]
+		readme [
+			unless rme [
+				rme: clean-path rejoin [first split-path clean-path file %../README.md]
+			]
+			either exists? rme [
+				build-readme rme spec source
+			][
+				print ["README not found, skipping:" mold rme]
+				rme: none
+			]
+		]
+	]
 
-	reduce [header-file table-file]
+	reduce [header-file table-file rme]
 ]
 
-src: none
+;-- command line ---------------------------------------------------------------
+
+args: any [system/script/args []]
+src:  none
+
+;; the optional file following a switch (anything not being another switch)
+file-after: func [pos [block!]][
+	all [pos: pos/2  not find/match pos "--"  to-real-file pos]
+]
 
 if all [
-	probe src: first system/script/args
-	probe src: attempt [to-real-file src]
+	src: first args
+	src: attempt [to-real-file src]
 ][
-	build-extension src
+	case [
+		pos: any [find args '--commands find args "--commands"]
+			[build-extension/commands-md src file-after pos]
+		pos: any [find args '--readme   find args "--readme"  ]
+			[build-extension/readme      src file-after pos]
+		true
+			[build-extension src]
+	]
 ]
+

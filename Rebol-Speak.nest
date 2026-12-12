@@ -68,12 +68,8 @@ define: REB_EXT
 
 ;- generate the extension header and command table ----------------
 ;; Produces %src/gen-speak.h and %src/gen-speak.c from the declarative
-;; specification. The args must be a block - the generator reads the spec
-;; path as `first system/script/args`.
-do %make-extension.r3 [%src/speak.reb]
+do %make-extension.r3 [%src/speak.reb --readme]
 
-;- keep the README's reference sections in sync with the same spec -
-do %make-readme.r3 [%src/speak.reb]
 
 files: [
 	%src/speak.c
