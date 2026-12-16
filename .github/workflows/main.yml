@@ -1,10 +1,27 @@
-name: 'Rebol-Speak CI'
+#########################################################
+# This file is generated using make-workflow.r3 script! #
+#########################################################
+
+name: Rebol-Speak CI
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
   push:
-    branches: [ master ]
+    branches:
+      - master
+    paths-ignore:
+      - "**.md"
+      - LICENSE*
+      - .gitignore
+      - .gitattributes
+      - .editorconfig
   pull_request:
-    branches: [ master ]
+    branches:
+      - master
+    paths-ignore:
+      - "**.md"
+      - LICENSE*
+      - .gitignore
+      - .gitattributes
+      - .editorconfig
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -14,58 +31,83 @@ jobs:
     runs-on: windows-latest
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.17.0
+      uses: oldes/install-siskin@latest
 
-    - name: Build 32bit Rebol/Speak extension
-      run: ./siskin Rebol-Speak.nest --msvc -o ./speak-windows-x86.rebx speak-x86
-
-    - name: Build 64bit Rebol/Speak extension
-      run: ./siskin Rebol-Speak.nest --msvc -o ./speak-windows-x64.rebx speak-x64
-
-    - name: Install Rebol for extension test
-      uses: oldes/install-rebol@v3.19.0
-
-    - name: Minimal Rebol/Speak extension test
-      run:  ./rebol3 ci-test.r3
-
-    - uses: actions/upload-artifact@v4
+    - name: Install Siskin Builder (x86)
+      uses: oldes/install-siskin@latest
       with:
-        name: Rebol-Speak-CI-windows-${{github.run_id}}
-        path: ./*.rebx
+        arch: x86
+        name: siskin-x86
+
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: "[BUILD] Rebol/Speak extension x64"
+      run: ./siskin Rebol-Speak.nest -o build/ --msvc speak-x64.rebx
+
+    - name: "[BUILD] Rebol/Speak extension x86"
+      run: ./siskin Rebol-Speak.nest -o build/ --msvc speak-x86.rebx
+
+    - name: "[TEST] ci-test.r3 (x64)"
+      run: ./siskin --script ci-test.r3
+
+    - name: "[TEST] ci-test.r3 (x86)"
+      run: ./siskin-x86 --script ci-test.r3
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-Speak CI-${{github.run_id}}-windows
+        path: build/*.rebx*
 
   macos:
     runs-on: macos-latest
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.17.0
-
-    - name: Build 64bit Rebol/Speak extension (Intel)
-      run: ./siskin Rebol-Speak.nest -o ./speak-macos-x64.rebx speak-x64
-
-    - name: Build 64bit Rebol/Speak extension (ARM)
-      run: ./siskin Rebol-Speak.nest -o ./speak-macos-arm64.rebx speak-arm64
-
-    - name: Install Rebol for extension test
-      uses: oldes/install-rebol@v3.19.0
-
-    - name: Minimal Rebol/Speak extension test
-      run:  ./rebol3 ci-test.r3
-
-    - name: Compress 64bit Rebol Blend2d extension
-      run:  |
-        gzip -9 ./speak-macos-x64.rebx
-        gzip -9 ./speak-macos-arm64.rebx
-
-    ###############################################################################
-    # Collecting build artifacts...
-    - uses: actions/upload-artifact@v4
+      uses: oldes/install-siskin@latest
       with:
-        name: Rebol-Speak-CI-macos-${{github.run_id}}
-        path: ./*.rebx.gz
+        arch: aarch64
+
+    - name: Install Siskin Builder (x64)
+      uses: oldes/install-siskin@latest
+      with:
+        arch: x86_64
+        name: siskin-x64
+
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: "[BUILD] Rebol/Speak extension x64"
+      run: ./siskin Rebol-Speak.nest --gzip speak-x64.rebx
+
+    - name: "[BUILD] Rebol/Speak extension arm64"
+      run: ./siskin Rebol-Speak.nest --gzip speak-arm64.rebx
+
+    - name: "[TEST] ci-test.r3 (x64)"
+      run: ./siskin-x64 --script ci-test.r3
+
+    - name: "[TEST] ci-test.r3 (arm64)"
+      run: ./siskin --script ci-test.r3
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-Speak CI-${{github.run_id}}-macos
+        path: build/*.rebx*
 

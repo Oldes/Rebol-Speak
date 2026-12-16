@@ -9,3 +9,5 @@
 !/LICENSE
 !/ci-test.r3
 !/test.r3
+*/gen-*
+!/make-*.r3

@@ -1,6 +1,6 @@
-;-    .-.                                                                       
-;-   /'v'\   SISKIN-Builder project file                                        
-;-  (/uOu\)  https://github.com/Siskin-framework/Builder/                       
+;-    .-.
+;-   /'v'\   SISKIN-Builder project file
+;-  (/uOu\)  https://github.com/Siskin-framework/Builder/
 ;-===="="=======================================================================
 
 version: 0.0.1
@@ -62,13 +62,19 @@ target-armv7: [
 	flag: "-march=armv7"
 ]
 ;-----------------------------------------------------------------
-;- generate main extension header --------------------------------
-do %src/speak-rebol-extension.r3 
+;- extension sources are built out of the Rebol tree -------------
+;; Selects the amalgamated `rebol-extension.h` in the generated header.
+define: REB_EXT
+
+;- generate the extension header and command table ----------------
+;; Produces %src/gen-speak.h and %src/gen-speak.c from the declarative
+do %make-extension.r3 [%src/speak.reb --readme]
+
 
 files: [
+	%src/speak.c
 	%src/speak-commands.c
-	%src/speak-commands-table.c
-	%src/speak-rebol-extension.c
+	%src/gen-speak.c
 	#if Windows? [
 		%src/speak-win.cpp
 	]
@@ -82,24 +88,23 @@ files: [
 eggs: [
 	#if Windows? [
 		"Rebol Speak extension: win32_x86" [
-			name: %speak-x86
+			name: %speak-x86.rebx
 			:target-x86
 		]
 		"Rebol Speak extension: win32_x64" [
-			name: %speak-x64
+			name: %speak-x64.rebx
 			:target-x64
 		]
 	]
 	#if macOS? [
 		"Rebol Speak extension: x64" [
-			name: %speak-x64
+			name: %speak-x64.rebx
 			:target-x64
 		]
 		"Rebol Speak extension: arm64" [
-			name: %speak-arm64
+			name: %speak-arm64.rebx
 			:target-arm64
 		]
 	]
-
 ]
 
