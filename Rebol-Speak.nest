@@ -88,24 +88,23 @@ files: [
 eggs: [
 	#if Windows? [
 		"Rebol Speak extension: win32_x86" [
-			name: %speak-x86
+			name: %speak-x86.rebx
 			:target-x86
 		]
 		"Rebol Speak extension: win32_x64" [
-			name: %speak-x64
+			name: %speak-x64.rebx
 			:target-x64
 		]
 	]
 	#if macOS? [
 		"Rebol Speak extension: x64" [
-			name: %speak-x64
+			name: %speak-x64.rebx
 			:target-x64
 		]
 		"Rebol Speak extension: arm64" [
-			name: %speak-arm64
+			name: %speak-arm64.rebx
 			:target-arm64
 		]
 	]
-
 ]
 
